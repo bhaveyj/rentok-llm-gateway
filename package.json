@@ -1,0 +1,29 @@
+{
+  "name": "rentok-llm-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "db:migrate": "node --env-file-if-exists=.env dist/manage.js migrate",
+    "key:create": "node --env-file-if-exists=.env dist/manage.js create-key",
+    "key:generate": "node dist/manage.js generate-key",
+    "test": "npm run build && node --test test/gateway.test.mjs",
+    "test:integration": "npm run build && node --env-file-if-exists=.env --test test/postgres.integration.mjs"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.3",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^20.19.0",
+    "@types/pg": "^8.15.5",
+    "typescript": "~5.9.3"
+  }
+}
