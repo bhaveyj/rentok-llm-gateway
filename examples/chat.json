@@ -1,0 +1,5 @@
+{
+  "messages": [
+    { "role": "user", "content": "Reply with one short sentence: what does an LLM gateway do?" }
+  ]
+}
