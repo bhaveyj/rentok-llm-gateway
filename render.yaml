@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: rentok-llm-gateway
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run db:migrate && npm start
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: '0.0.0.0'
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rentok-gateway-db
+          property: connectionString
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: REVIEWER_GATEWAY_KEY
+        sync: false
+      - key: REVIEWER_REQUEST_LIMIT
+        value: '20'
+
+databases:
+  - name: rentok-gateway-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: '17'
+    ipAllowList: []
