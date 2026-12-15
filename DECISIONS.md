@@ -2,14 +2,14 @@
 
 ## What this gateway does
 
-This HTTP service accepts a text chat request and forwards it to a configured OpenAI model. A gateway-issued bearer key carries a lifetime request cap. PostgreSQL records each admitted request and the reported tokens and estimated USD cost when available. Callers can inspect their own totals through `/usage`.
+This HTTP service sends text chats to OpenAI and can try Gemini after a transient OpenAI failure. A gateway-issued bearer key carries a lifetime request cap. PostgreSQL records each admitted request, provider attempts, and known tokens and estimated USD cost. Callers can inspect their totals through `/usage` or try a request in the browser playground.
 
 ## Request lifecycle
 
 1. The caller sends text messages and a gateway bearer key to `/v1/chat/completions`.
 2. The gateway validates the payload and hashes the bearer key. In one committed PostgreSQL statement, it finds the key, increments its counter if there is capacity, and creates a pending record. An invalid key gets `401`. An exhausted key gets `429`.
-3. The gateway calls OpenAI with its server-side credential, the configured model, a completion token cap, and a timeout.
-4. The gateway completes the usage record with the outcome, timestamps, and known token counts and estimated cost. It then sends the JSON answer or a clear upstream failure. A caller can use the same bearer key to retrieve aggregate totals.
+3. The gateway calls OpenAI first. If Gemini is configured, it makes one standby attempt after an upstream timeout, connection failure, or HTTP `408`, `429`, or `5xx`. Both attempts use the same budget slot.
+4. The gateway completes the usage record with the outcome, attempt metadata, timestamps, and known token counts and estimated cost. It then sends the answer or a clear upstream failure. A caller can use the same bearer key to retrieve aggregate totals.
 
 ## Five choices and tradeoffs
 
@@ -19,7 +19,7 @@ This HTTP service accepts a text chat request and forwards it to a configured Op
 | PostgreSQL with a conditional update and usage insert | In-memory counter, or reading the counter and updating it separately | PostgreSQL coordinates concurrent process instances and keeps data across restarts. The service depends on database availability for admission and reporting. |
 | Non-streaming with a small text-only schema | Stream tokens or mirror the full provider schema | A completed response carries the usage needed to finish accounting synchronously. Callers must wait for the whole answer, and compatibility is limited to the documented subset. |
 | Synchronous usage finalization | Log asynchronously to a queue | A successful API response has a corresponding durable usage record. If finishing the record fails after OpenAI responds, the caller receives `503`. The already-placed reservation can remain pending. |
-| One provider attempt with a timeout | Retry or route to another provider | One attempt limits wait time and avoids making another potentially billable call after an ambiguous timeout. Provider availability directly affects the gateway. Provider failures produce `502`, and timeout produces `504`. |
+| One attempt per provider, with conditional Gemini standby | Fail fast or retry the same provider | A second provider can answer during an OpenAI disruption. An ambiguous primary attempt may still be billed, and fallback increases worst-case latency. Terminal upstream errors surface as `502`, and a final timeout produces `504`. |
 
 ## Why the gateway owns the budget
 
@@ -31,12 +31,12 @@ PostgreSQL serializes updates of the same row. Under Read Committed, the waiting
 
 ## Cost estimate and uncertainty
 
-The estimate applies configured input and output rates to the provider-reported counts. The gateway stores integer billionths of a USD so small costs can be added consistently. It charges the standard input rate for its estimate, including cached input tokens. A timeout, failed attempt, or interrupted final write can leave usage unknown, even if the provider ultimately bills the account. `/usage` exposes the number of such records alongside the known subtotal.
+The estimate applies the answering provider’s configured rates to its reported counts. Gemini output includes reported thinking tokens. The gateway stores integer billionths of a USD so small costs can be added consistently. This estimate uses standard input rates even for cached tokens. A fallback can have a known Gemini cost and an unknown OpenAI cost, so `/usage` includes the known cost and also counts the request as having some unknown usage. An interrupted final write can leave a pending record.
 
 The decision I would revisit first is charging a request slot for an upstream failure. Counting an admission protects a capped key from repeatedly triggering potentially billable attempts. A caller also loses a slot when OpenAI fails before doing useful work. A future policy could credit failures the provider can confirm were never processed and keep ambiguous outcomes charged.
 
 ## Deliberate scope cuts and one more week
 
-The weekend scope uses one model, one response format, and a CLI for key provisioning. A UI, semantic caching, streaming, multi-provider routing, and a billing-grade dollar cap each add work beyond the core request lifecycle. The schema and application were written for this exercise from common Express and PostgreSQL patterns.
+The gateway uses a single text response format, a small same-origin playground, and a CLI for key provisioning. Streaming, semantic caching, request-by-request model selection, and a billing-grade dollar cap were left out. The browser keeps the gateway key in memory for the page session and calls the same HTTP endpoints as curl. The schema and application were written for this exercise from common Express and PostgreSQL patterns.
 
 A database outage blocks new calls. A process crash between admission and finalization can leave a pending request and a consumed slot. With another week I would prioritize alerting and reconciliation for old pending records, record upstream request IDs for support, and add key revocation and rotation. I would consider a spend cap only after validating token estimates and the reconciliation path.

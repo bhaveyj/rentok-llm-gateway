@@ -6,6 +6,8 @@ This is a working log from the ChatGPT/Codex session. It records the agent’s c
 
 ChatGPT/Codex read the brief, proposed the implementation plan, wrote the first version of the gateway and tests, and drafted the documentation. The candidate confirmed OpenAI as the live provider. Codex used the OpenAI, PostgreSQL, and Render documentation to verify the provider contract, database behavior, and deployment configuration. The exact Codex model identifier was unavailable in the session.
 
+The candidate later asked for a browser playground and chose Gemini standby when weighing it against the original single-provider policy. Codex implemented the change and added tests for routing and usage accounting across a fallback.
+
 ## An AI assumption that needed checking
 
 Codex considered `gpt-5-mini` as a candidate after seeing references to it in existing material. Its current model page marks it shut down. Checking the official page caught that assumption before it reached the configuration. The gateway uses the `gpt-5.4-mini-2026-03-17` snapshot and the rates on its model page. [GPT-5 mini status](https://developers.openai.com/api/docs/models/gpt-5-mini), [GPT-5.4 mini model and pricing](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
