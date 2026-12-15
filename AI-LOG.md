@@ -1,6 +1,6 @@
 # AI log
 
-This is a working log from the ChatGPT/Codex session. It records the agent’s contribution and the evidence available for the candidate to review before submitting.
+This log records how I used ChatGPT/Codex and which parts of the gateway we checked.
 
 ## Tools and roles
 
@@ -20,7 +20,8 @@ Codex considered `gpt-5-mini` as a candidate after seeing references to it in ex
 - `GatewayStore.reserve()` contains the conditional budget debit and pending usage insert. The database integration test fires two concurrent requests against a key with one slot and checks the responses, provider call count, and stored usage.
 - Provider tests inspect the request body and check the timeout and cost behavior with controlled responses. The candidate configured the provider keys in Render and requested a live Gemini check. That check ran the deployed router against a simulated OpenAI timeout and the real Gemini API. Codex verified the response and restored the regular build command.
 
-## Candidate notes to complete before submission
+## What I learned and how I directed the work
 
-- Record the review or verification you personally performed on secrets, budget admission, and provider calls.
-- Describe something you learned from scratch and how you learned it. One topic to explain if it matches your experience is how a conditional PostgreSQL update handles two requests for the last slot.
+I was already familiar with provider API calls and setting up secrets. Token usage was new to me. The project walkthrough used live request totals to show how input and output tokens are counted separately and how different responses can use different amounts, even when each call uses one request slot.
+
+I configured the provider keys directly in Render and asked Codex to exercise the Gemini fallback. I delegated the budget implementation to Codex. Codex ran the PostgreSQL tests for two requests competing for one remaining slot and for rolling back a debit when the usage insert fails.
