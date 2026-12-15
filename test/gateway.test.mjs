@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { bearerHash, generateKey, hashKey } from '../dist/keys.js';
+import { geminiProvider } from '../dist/gemini.js';
 import { chatInput, formatUsd, openAiProvider } from '../dist/provider.js';
+import { completeWithFallback } from '../dist/routing.js';
 
 const config = {
   apiKey: 'test-provider-credential',
@@ -59,14 +61,14 @@ test('upstream errors and missing accounting produce a sanitized failure', async
     calls += 1;
     return Response.json({ error: `Upstream details ${config.apiKey}` }, { status: 500 });
   });
-  assert.deepEqual(await provider.complete(input), { status: 'provider_error' });
+  assert.deepEqual(await provider.complete(input), { status: 'provider_error', retryable: true });
   assert.equal(calls, 1);
 
   const missingUsage = openAiProvider(config, async () => Response.json({
     model: config.model,
     choices: [{ message: { content: 'Hi' }, finish_reason: 'stop' }],
   }));
-  assert.deepEqual(await missingUsage.complete(input), { status: 'provider_error' });
+  assert.deepEqual(await missingUsage.complete(input), { status: 'provider_error', retryable: false });
 });
 
 test('a provider timeout aborts the request with no retry', async () => {
@@ -75,6 +77,54 @@ test('a provider timeout aborts the request with no retry', async () => {
     calls += 1;
     await delay(1000, null, { signal: options.signal });
   });
-  assert.deepEqual(await provider.complete(input), { status: 'provider_timeout' });
+  assert.deepEqual(await provider.complete(input), { status: 'provider_timeout', retryable: true });
   assert.equal(calls, 1);
+});
+
+test('Gemini translates chat roles and prices visible output plus thinking tokens', async () => {
+  const model = 'gemini-3.5-flash-lite';
+  const adapter = geminiProvider({ ...config, model, inputNanosPerToken: 300n, outputNanosPerToken: 2500n }, async (url, options) => {
+    assert.equal(url, `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`);
+    assert.equal(options.headers['x-goog-api-key'], config.apiKey);
+    assert.equal(options.redirect, 'error');
+    assert.deepEqual(JSON.parse(options.body), {
+      contents: [
+        { role: 'user', parts: [{ text: 'Hello' }] },
+        { role: 'model', parts: [{ text: 'Hi!' }] },
+        { role: 'user', parts: [{ text: 'Continue' }] },
+      ],
+      systemInstruction: { parts: [{ text: 'Be brief' }] },
+      generationConfig: { maxOutputTokens: 512 },
+    });
+    return Response.json({
+      modelVersion: model,
+      candidates: [{
+        content: { parts: [{ text: 'internal thought', thought: true }, { text: 'Gemini reply' }] },
+        finishReason: 'STOP',
+      }],
+      usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 6, thoughtsTokenCount: 4 },
+    });
+  });
+
+  const result = await adapter.complete({
+    messages: [{ role: 'system', content: 'Be brief' }, ...input.messages,
+      { role: 'assistant', content: 'Hi!' }, { role: 'user', content: 'Continue' }],
+  });
+  assert.deepEqual(result, {
+    status: 'succeeded', model, content: 'Gemini reply', refusal: null, finishReason: 'stop',
+    inputTokens: 20, outputTokens: 10, costNanos: 31000n,
+  });
+});
+
+test('a terminal primary error leaves the standby unused', async () => {
+  const primary = openAiProvider(config, async () => Response.json({ error: 'Invalid key' }, { status: 401 }));
+  let fallbackCalls = 0;
+  const standby = geminiProvider(config, async () => {
+    fallbackCalls += 1;
+    return new Response(null, { status: 503 });
+  });
+  const completion = await completeWithFallback(primary, standby, input);
+  assert.equal(fallbackCalls, 0);
+  assert.equal(completion.provider, 'openai');
+  assert.deepEqual(completion.result, { status: 'provider_error', retryable: false });
 });

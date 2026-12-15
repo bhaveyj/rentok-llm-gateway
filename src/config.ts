@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const defaultModel = 'gpt-5.4-mini-2026-03-17';
+const defaultGeminiModel = 'gemini-3.5-flash-lite';
 const priceSchema = z.string().regex(/^\d{1,6}(?:\.\d{1,3})?$/);
 
 function requiredEnv(name: string): string {
@@ -28,6 +29,8 @@ export function databaseUrl(): string {
 
 export function loadConfig() {
   const model = process.env.OPENAI_MODEL?.trim() || defaultModel;
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const geminiModel = process.env.GEMINI_MODEL?.trim() || defaultGeminiModel;
   return {
     databaseUrl: databaseUrl(),
     host: process.env.HOST?.trim() || '127.0.0.1',
@@ -39,5 +42,12 @@ export function loadConfig() {
       inputNanosPerToken: priceNanos('INPUT_USD_PER_MTOK', model === defaultModel ? '0.75' : undefined),
       outputNanosPerToken: priceNanos('OUTPUT_USD_PER_MTOK', model === defaultModel ? '4.50' : undefined),
     },
+    fallback: geminiKey ? {
+      apiKey: geminiKey,
+      model: geminiModel,
+      timeoutMs: integerEnv('GEMINI_TIMEOUT_MS', 12000, 100, 30000),
+      inputNanosPerToken: priceNanos('GEMINI_INPUT_USD_PER_MTOK', geminiModel === defaultGeminiModel ? '0.30' : undefined),
+      outputNanosPerToken: priceNanos('GEMINI_OUTPUT_USD_PER_MTOK', geminiModel === defaultGeminiModel ? '2.50' : undefined),
+    } : undefined,
   };
 }

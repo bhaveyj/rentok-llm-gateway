@@ -4,7 +4,9 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { createApp } from '../dist/app.js';
+import { geminiProvider } from '../dist/gemini.js';
 import { generateKey, hashKey } from '../dist/keys.js';
+import { openAiProvider } from '../dist/provider.js';
 import { GatewayStore, migrate } from '../dist/store.js';
 
 test('gateway HTTP lifecycle with a real PostgreSQL database', async (t) => {
@@ -34,6 +36,7 @@ test('gateway HTTP lifecycle with a real PostgreSQL database', async (t) => {
   const firstId = await store.createKey(hashKey(firstKey), 'final-slot test', 1);
   const secondId = await store.createKey(hashKey(secondKey), 'provider-failure test', 2);
   const provider = {
+    name: 'openai',
     model: 'test-model',
     calls: 0,
     async complete({ messages }) {
@@ -66,6 +69,16 @@ test('gateway HTTP lifecycle with a real PostgreSQL database', async (t) => {
     return response.json();
   }
 
+  await t.test('the dashboard and its assets are available at the normal entry point', async () => {
+    const root = await fetch(base);
+    assert.equal(root.status, 200);
+    assert.match(root.headers.get('content-type'), /text\/html/);
+    assert.match(await root.text(), /Gateway Playground/);
+    const dashboardScript = await fetch(`${base}/assets/dashboard.js`);
+    assert.match(dashboardScript.headers.get('content-type'), /javascript/);
+    assert.match(await dashboardScript.text(), /\/v1\/chat\/completions/);
+  });
+
   await t.test('invalid keys and invalid input do not spend requests', async () => {
     assert.equal((await fetch(`${base}/health`)).status, 200);
     assert.equal((await chat()).status, 401);
@@ -88,7 +101,7 @@ test('gateway HTTP lifecycle with a real PostgreSQL database', async (t) => {
     assert.deepEqual(await usage(firstKey), {
       key_id: firstId,
       request_limit: 1, requests_used: 1, requests_remaining: 0,
-      input_tokens: 25, output_tokens: 8, recorded_estimated_spend_usd: '0.000054750', requests_with_unknown_usage: 0,
+      input_tokens: 25, output_tokens: 8, recorded_estimated_spend_usd: '0.000054750', requests_with_unknown_usage: 0, fallback_requests: 0,
     });
     assert.equal((await usage(secondKey)).requests_remaining, 2);
     assert.equal(provider.calls, 1);
@@ -124,5 +137,57 @@ test('gateway HTTP lifecycle with a real PostgreSQL database', async (t) => {
     assert.equal(await store.reserve(keyHash, requestId, provider.model), 'admitted');
     await assert.rejects(store.reserve(keyHash, requestId, provider.model), { code: '23505' });
     assert.equal((await store.summary(keyHash)).requests_used, 1);
+  });
+
+  await t.test('an OpenAI rate limit falls back once and records both attempts against one slot', async (t) => {
+    const model = 'gemini-3.5-flash-lite';
+    const config = { apiKey: 'fixture', timeoutMs: 1000, inputNanosPerToken: 300n, outputNanosPerToken: 2500n };
+    let primaryCalls = 0;
+    let fallbackCalls = 0;
+    const primary = openAiProvider({ ...config, model: 'test-openai' }, async () => {
+      primaryCalls += 1;
+      return Response.json({ error: { message: 'rate limit' } }, { status: 429 });
+    });
+    const fallback = geminiProvider({ ...config, model }, async () => {
+      fallbackCalls += 1;
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: 'Fallback reply' }] }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 6, thoughtsTokenCount: 4 },
+      });
+    });
+
+    const key = generateKey();
+    const keyHash = hashKey(key);
+    await store.createKey(keyHash, 'fallback test', 1);
+    const fallbackServer = createApp(store, primary, fallback).listen(0, '127.0.0.1');
+    await once(fallbackServer, 'listening');
+    t.after(() => new Promise((resolve) => fallbackServer.close(resolve)));
+    const route = `http://127.0.0.1:${fallbackServer.address().port}/v1/chat/completions`;
+    const send = () => fetch(route, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'A small task' }] }),
+    });
+
+    const response = await send();
+    assert.equal(response.status, 200);
+    const completion = await response.json();
+    assert.equal(completion.provider, 'gemini');
+    assert.equal(completion.fallback_used, true);
+    assert.equal(completion.usage.estimated_cost_usd, '0.000031000');
+    const report = await usage(key);
+    assert.equal(report.requests_used, 1);
+    assert.equal(report.fallback_requests, 1);
+    assert.equal(report.requests_with_unknown_usage, 1);
+    assert.equal(report.recorded_estimated_spend_usd, '0.000031000');
+
+    const persisted = await pool.query('SELECT provider_attempts FROM request_usage WHERE id = $1', [completion.id]);
+    assert.deepEqual(persisted.rows[0]?.provider_attempts, [
+      { provider: 'openai', model: 'test-openai', status: 'provider_error' },
+      { provider: 'gemini', model, status: 'succeeded' },
+    ]);
+    assert.equal((await send()).status, 429);
+    assert.equal(primaryCalls, 1);
+    assert.equal(fallbackCalls, 1);
   });
 });

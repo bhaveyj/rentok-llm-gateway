@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { bearerHash } from './keys.js';
 import { chatInput, formatUsd, type Provider } from './provider.js';
+import { completeWithFallback } from './routing.js';
 import type { GatewayStore } from './store.js';
 
 type Store = Pick<GatewayStore, 'ready' | 'reserve' | 'finish' | 'summary'>;
+
+const dashboard = fileURLToPath(new URL('../public/index.html', import.meta.url));
+const dashboardAssets = fileURLToPath(new URL('../public/assets/', import.meta.url));
 
 function sendError(response: Response, status: number, code: string, message: string): void {
   response.status(status).json({ error: { code, message } });
@@ -21,7 +26,7 @@ function keyFrom(request: Request, response: Response): string | null {
   return keyHash;
 }
 
-export function createApp(store: Store, provider: Provider) {
+export function createApp(store: Store, provider: Provider, fallback?: Provider) {
   const app = express();
   app.disable('x-powered-by');
   app.use((_request, response, next) => {
@@ -29,9 +34,15 @@ export function createApp(store: Store, provider: Provider) {
     next();
   });
 
+  app.get('/', (_request, response) => {
+    response.set('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    response.sendFile(dashboard);
+  });
+  app.use('/assets', express.static(dashboardAssets));
+
   app.get('/health', async (_request, response) => {
     await store.ready();
-    response.json({ status: 'ok' });
+    response.json({ status: 'ok', providers: fallback ? [provider.name, fallback.name] : [provider.name] });
   });
 
   app.get('/usage', async (request, response) => {
@@ -50,6 +61,7 @@ export function createApp(store: Store, provider: Provider) {
       output_tokens: Number(usage.output_tokens),
       recorded_estimated_spend_usd: formatUsd(BigInt(usage.recorded_spend_nanos)),
       requests_with_unknown_usage: usage.requests_with_unknown_usage,
+      fallback_requests: usage.fallback_requests,
     });
   });
 
@@ -70,8 +82,9 @@ export function createApp(store: Store, provider: Provider) {
       return sendError(response, 429, 'budget_exhausted', 'This gateway key has used all of its request budget.');
     }
 
-    const result = await provider.complete(input.data);
-    await store.finish(requestId, result);
+    const completion = await completeWithFallback(provider, fallback, input.data);
+    const { result, attempts } = completion;
+    await store.finish(requestId, result, attempts);
 
     if (result.status !== 'succeeded') {
       const timedOut = result.status === 'provider_timeout';
@@ -82,6 +95,8 @@ export function createApp(store: Store, provider: Provider) {
 
     response.json({
       id: requestId,
+      provider: completion.provider,
+      fallback_used: attempts.length > 1,
       model: result.model,
       message: { role: 'assistant', content: result.content, refusal: result.refusal },
       finish_reason: result.finishReason,

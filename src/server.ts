@@ -1,5 +1,6 @@
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
+import { geminiProvider } from './gemini.js';
 import { openAiProvider } from './provider.js';
 import { connect, GatewayStore } from './store.js';
 
@@ -15,7 +16,8 @@ async function main() {
     throw new Error('Database unavailable or schema missing. Run npm run db:migrate first.');
   }
 
-  const app = createApp(store, openAiProvider(config.provider));
+  const fallback = config.fallback ? geminiProvider(config.fallback) : undefined;
+  const app = createApp(store, openAiProvider(config.provider), fallback);
   const server = app.listen(config.port, config.host, () => {
     console.log(`Gateway listening on port ${config.port}.`);
   });

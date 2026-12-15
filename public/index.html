@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Gateway Playground | RentOk</title>
+    <link rel="stylesheet" href="/assets/dashboard.css">
+    <script src="/assets/dashboard.js" type="module"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-content">
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          RentOk <span>Gateway</span>
+        </a>
+        <div id="health" class="health" role="status" data-state="checking">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="health-text">Checking gateway</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell">
+      <header class="intro">
+        <h1>Gateway Playground</h1>
+        <p>Send a prompt and see the tokens, estimated cost, and budget behind each request.</p>
+      </header>
+
+      <section class="key-panel" aria-label="Gateway connection">
+        <div class="key-details">
+          <label for="gateway-key">Gateway key</label>
+          <p id="connection-status" role="status">Enter an issued gateway key to get started.</p>
+        </div>
+        <form id="key-form" class="key-form">
+          <input id="gateway-key" type="password" placeholder="rgw_…" autocomplete="off" spellcheck="false" maxlength="47" required>
+          <button id="connect" class="button secondary" type="submit">Connect</button>
+          <button id="disconnect" class="button secondary" type="button" hidden>Disconnect</button>
+        </form>
+      </section>
+
+      <div class="workspace">
+        <section class="card playground" aria-labelledby="playground-heading">
+          <header class="card-header">
+            <h2 id="playground-heading">Send a request</h2>
+            <code>POST /v1/chat/completions</code>
+          </header>
+          <form id="prompt-form" class="prompt-form">
+            <label for="prompt">Prompt</label>
+            <p id="provider-route" class="muted route-info" hidden></p>
+            <textarea id="prompt" maxlength="4000" rows="4" placeholder="Ask the model a question…" required></textarea>
+            <div class="examples" aria-label="Sample prompts">
+              <button class="example" type="button" data-prompt="Explain what an LLM gateway does in one sentence.">Explain the gateway</button>
+              <button class="example" type="button" data-prompt="Give me three concise tips for writing a clear rental listing.">Try a rental prompt</button>
+            </div>
+            <div class="prompt-actions">
+              <p id="send-status" role="status">Connect a gateway key to send requests.</p>
+              <button id="send" class="button primary" type="submit" disabled>Send request <span aria-hidden="true">↗</span></button>
+            </div>
+          </form>
+          <div id="response-panel" class="response-panel" data-state="empty" aria-live="polite">
+            <div class="response-heading">
+              <h3>Response</h3>
+              <span id="response-model" class="model" hidden></span>
+            </div>
+            <p id="response-text">The model’s answer will appear here.</p>
+            <dl id="response-metrics" class="response-metrics" hidden>
+              <div><dt>Input tokens</dt><dd id="response-input">—</dd></div>
+              <div><dt>Output tokens</dt><dd id="response-output">—</dd></div>
+              <div><dt>Estimated cost</dt><dd id="response-cost">—</dd></div>
+            </dl>
+          </div>
+        </section>
+
+        <aside class="sidebar" aria-label="Request usage">
+          <section class="card usage-card" aria-labelledby="usage-heading">
+            <header class="card-header">
+              <h2 id="usage-heading">Key usage</h2>
+              <button id="refresh" class="text-button" type="button" disabled>Refresh</button>
+            </header>
+            <div class="budget">
+              <p class="metric-label">Requests remaining</p>
+              <p id="remaining" class="budget-number">—</p>
+              <progress id="budget-bar" aria-label="Request budget used" max="1" value="0"></progress>
+              <p id="budget-caption" class="muted">Usage loads after connecting a key.</p>
+            </div>
+            <dl class="totals">
+              <div class="spend"><dt>Estimated spend</dt><dd id="total-cost">—</dd></div>
+              <div class="token-totals">
+                <div><dt>Input tokens</dt><dd id="total-input">—</dd></div>
+                <div><dt>Output tokens</dt><dd id="total-output">—</dd></div>
+              </div>
+            </dl>
+            <p id="fallback-usage" class="muted unknown" hidden></p>
+            <p id="unknown-usage" class="muted unknown" hidden></p>
+            <p id="usage-status" class="notice" role="status" hidden></p>
+          </section>
+
+          <section class="card activity" aria-labelledby="activity-heading">
+            <header class="card-header">
+              <h2 id="activity-heading">This session</h2>
+            </header>
+            <p id="empty-activity" class="muted">Requests sent from this page will appear here.</p>
+            <ol id="activity-list"></ol>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </body>
+</html>

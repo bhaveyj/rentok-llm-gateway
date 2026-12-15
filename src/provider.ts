@@ -7,9 +7,9 @@ export const chatInput = z.strictObject({
   })).min(1).max(20),
 });
 
-type ChatInput = z.infer<typeof chatInput>;
+export type ChatInput = z.infer<typeof chatInput>;
 
-const tokenCount = z.number().int().min(0).max(1_000_000);
+export const tokenCount = z.number().int().min(0).max(1_000_000);
 const openAiResponse = z.object({
   model: z.string().min(1).max(200),
   choices: z.array(z.object({
@@ -18,6 +18,11 @@ const openAiResponse = z.object({
   })).length(1),
   usage: z.object({ prompt_tokens: tokenCount, completion_tokens: tokenCount }),
 });
+
+interface ProviderFailure {
+  status: 'provider_error' | 'provider_timeout';
+  retryable: boolean;
+}
 
 export type ProviderResult = {
   status: 'succeeded';
@@ -28,14 +33,15 @@ export type ProviderResult = {
   inputTokens: number;
   outputTokens: number;
   costNanos: bigint;
-} | { status: 'provider_error' | 'provider_timeout' };
+} | ProviderFailure;
 
 export interface Provider {
+  name: 'openai' | 'gemini';
   model: string;
   complete(input: ChatInput): Promise<ProviderResult>;
 }
 
-interface OpenAiConfig {
+export interface ProviderConfig {
   apiKey: string;
   model: string;
   timeoutMs: number;
@@ -43,57 +49,77 @@ interface OpenAiConfig {
   outputNanosPerToken: bigint;
 }
 
+export function estimateCost(config: ProviderConfig, inputTokens: number, outputTokens: number): bigint {
+  return BigInt(inputTokens) * config.inputNanosPerToken + BigInt(outputTokens) * config.outputNanosPerToken;
+}
+
+export async function fetchCompletion(
+  url: string, headers: Record<string, string>, body: unknown, timeoutMs: number, request: typeof fetch,
+): Promise<{ payload: unknown } | ProviderFailure> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let response: Response;
+  try {
+    response = await request(url, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch {
+    return { status: signal.aborted ? 'provider_timeout' : 'provider_error', retryable: true };
+  }
+
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+    return { status: 'provider_error', retryable };
+  }
+
+  try {
+    return { payload: await response.json() };
+  } catch {
+    return signal.aborted
+      ? { status: 'provider_timeout', retryable: true }
+      : { status: 'provider_error', retryable: false };
+  }
+}
+
 export function formatUsd(nanos: bigint): string {
   const units = 1_000_000_000n;
   return `${nanos / units}.${String(nanos % units).padStart(9, '0')}`;
 }
 
-export function openAiProvider(config: OpenAiConfig, request = fetch): Provider {
+export function openAiProvider(config: ProviderConfig, request = fetch): Provider {
   return {
+    name: 'openai',
     model: config.model,
     async complete(input) {
-      const signal = AbortSignal.timeout(config.timeoutMs);
-      try {
-        const response = await request('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          redirect: 'error',
-          headers: {
-            authorization: `Bearer ${config.apiKey}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: config.model,
-            messages: input.messages,
-            stream: false,
-            max_completion_tokens: 512,
-          }),
-          signal,
-        });
+      const response = await fetchCompletion(
+        'https://api.openai.com/v1/chat/completions',
+        { authorization: `Bearer ${config.apiKey}` },
+        { model: config.model, messages: input.messages, stream: false, max_completion_tokens: 512 },
+        config.timeoutMs,
+        request,
+      );
+      if ('status' in response) return response;
 
-        if (!response.ok) {
-          await response.body?.cancel();
-          return { status: 'provider_error' };
-        }
+      const parsed = openAiResponse.safeParse(response.payload);
+      const choice = parsed.success ? parsed.data.choices[0] : undefined;
+      if (!parsed.success || !choice) return { status: 'provider_error', retryable: false };
 
-        const parsed = openAiResponse.safeParse(await response.json());
-        const choice = parsed.success ? parsed.data.choices[0] : undefined;
-        if (!parsed.success || !choice) return { status: 'provider_error' };
-
-        const inputTokens = parsed.data.usage.prompt_tokens;
-        const outputTokens = parsed.data.usage.completion_tokens;
-        return {
-          status: 'succeeded',
-          model: parsed.data.model,
-          content: choice.message.content,
-          refusal: choice.message.refusal ?? null,
-          finishReason: choice.finish_reason,
-          inputTokens,
-          outputTokens,
-          costNanos: BigInt(inputTokens) * config.inputNanosPerToken + BigInt(outputTokens) * config.outputNanosPerToken,
-        };
-      } catch {
-        return { status: signal.aborted ? 'provider_timeout' : 'provider_error' };
-      }
+      const inputTokens = parsed.data.usage.prompt_tokens;
+      const outputTokens = parsed.data.usage.completion_tokens;
+      return {
+        status: 'succeeded',
+        model: parsed.data.model,
+        content: choice.message.content,
+        refusal: choice.message.refusal ?? null,
+        finishReason: choice.finish_reason,
+        inputTokens,
+        outputTokens,
+        costNanos: estimateCost(config, inputTokens, outputTokens),
+      };
     },
   };
 }
