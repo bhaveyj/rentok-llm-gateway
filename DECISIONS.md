@@ -18,8 +18,14 @@ This HTTP service sends text chats to OpenAI and can try Gemini after a transien
 | Request-count cap | Token or dollar cap | The request count is available at admission time. Requests with different lengths use the same slot, so the cap gives a predictable number of attempts and variable spend. Payload and completion limits constrain individual calls. |
 | PostgreSQL with a conditional update and usage insert | In-memory counter, or reading the counter and updating it separately | PostgreSQL coordinates concurrent process instances and keeps data across restarts. The service depends on database availability for admission and reporting. |
 | Non-streaming with a small text-only schema | Stream tokens or mirror the full provider schema | A completed response carries the usage needed to finish accounting synchronously. Callers must wait for the whole answer, and compatibility is limited to the documented subset. |
-| Synchronous usage finalization | Log asynchronously to a queue | A successful API response has a corresponding durable usage record. If finishing the record fails after OpenAI responds, the caller receives `503`. The already-placed reservation can remain pending. |
+| Synchronous usage finalization | Log asynchronously to a queue | A successful API response has a corresponding durable usage record. If finishing the record fails after a provider responds, the caller receives `503`. The already-placed reservation can remain pending. |
 | One attempt per provider, with conditional Gemini standby | Fail fast or retry the same provider | A second provider can answer during an OpenAI disruption. An ambiguous primary attempt may still be billed, and fallback increases worst-case latency. Terminal upstream errors surface as `502`, and a final timeout produces `504`. |
+
+## Why chat responses are non-streaming
+
+The gateway waits for the complete provider response, validates the token counts, and records them with the estimated cost before sending a successful JSON response. Waiting also lets the gateway switch to Gemini on an eligible OpenAI failure before the caller sees any text.
+
+Streaming would let the caller see the first text sooner. It would also require handling partial answers, interruptions, and missing final usage. Once text reaches the caller, a fallback needs an explicit way to identify which parts came from which provider or restart the answer. For this take-home I accepted the wait for a full answer so the request has one clear response and one accounting record. [OpenAI streaming and usage options](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
 
 ## Why the gateway owns the budget
 

@@ -28,13 +28,13 @@ Keep the gateway key printed by `key:create` for the sample calls. The gateway s
 
 ## Example request
 
-Set `GATEWAY_URL` to your deployed URL or `http://localhost:3000` and use the issued gateway key as `GATEWAY_KEY`.
+Set `GATEWAY_URL` to `https://rentok-llm-gateway-xfqd.onrender.com` for the live demo or `http://localhost:3000` locally. Set `GATEWAY_KEY` to the issued reviewer or local key.
 
 ```sh
 curl -sS "$GATEWAY_URL/v1/chat/completions" \
   -H "Authorization: Bearer $GATEWAY_KEY" \
   -H 'Content-Type: application/json' \
-  --data-binary '@examples/chat.json'
+  --data-binary '{"messages":[{"role":"user","content":"Explain what an LLM gateway does in one sentence."}]}'
 
 curl -sS "$GATEWAY_URL/usage" -H "Authorization: Bearer $GATEWAY_KEY"
 ```
